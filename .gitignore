@@ -1,0 +1,8 @@
+__pycache__/
+*.csv
+*.txt
+!requirements.txt
+*.docx
+.venv/
+venv/
+текста/
