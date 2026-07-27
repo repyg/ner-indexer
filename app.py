@@ -1,3 +1,4 @@
+# app.py
 import streamlit as st
 import pandas as pd
 from collections import defaultdict
@@ -11,29 +12,39 @@ from nlp_engine import (
     merge_entities_with_indices
 )
 
-# --- НАСТРОЙКА ИНТЕРФЕЙСА ---
 st.set_page_config(page_title="NER Указатель", layout="wide")
 
-# кэшируем загрузку ИИ-моделей
 @st.cache_resource
 def load_models():
     return init_natasha()
 
 segmenter, ner_tagger = load_models()
 
-st.title("Составитель именного указателя")
-st.markdown("Загрузите текст (TXT или DOCX), и программа автоматически найдет все имена и места, склеит падежи и укажет, в каких абзацах они упоминаются.")
+st.title("Составитель именного указателя (PDF/TXT/DOCX)")
+st.markdown("Загрузите текст, укажите сдвиг нумерации, и программа создаст готовый индекс.")
 
-# зона загрузки файла
-uploaded_file = st.file_uploader("Загрузите ваш файл (.txt или .docx)", type=["txt", "docx"])
+# Настройки перед запуском
+col1, col2 = st.columns([2, 1])
+
+with col1:
+    uploaded_file = st.file_uploader("Загрузите ваш файл", type=["txt", "docx", "pdf"])
+
+with col2:
+    page_offset = st.number_input(
+        "Сдвиг нумерации", 
+        min_value=0, 
+        value=0, 
+        step=1,
+        help="Например: если сам текст начинается на 11-й странице PDF (после обложки и оглавления), введите 10. Страницы с 1 по 10 будут проигнорированы, а 11-я страница станет 1-й."
+    )
 
 if uploaded_file is not None:
     st.success("Файл успешно загружен!")
     
     if st.button("Начать анализ", type="primary"):
-        # 1 читаем файл (через file_reader.py)
-        paragraphs = read_uploaded_file(uploaded_file)
-        st.info(f"Найдено содержательных абзацев: {len(paragraphs)}")
+        # Читаем файл (теперь получаем кортежи: [(исходный_номер, текст), ...])
+        blocks = read_uploaded_file(uploaded_file)
+        st.info(f"Найдено фрагментов текста (страниц/абзацев) для анализа: {len(blocks)}")
         
         raw_persons = defaultdict(list)
         raw_locations = defaultdict(list)
@@ -41,13 +52,19 @@ if uploaded_file is not None:
         progress_bar = st.progress(0)
         status_text = st.empty()
         
-        total = len(paragraphs)
+        total = len(blocks)
         
-        # 2 извлекаем сущности (используем nlp_engine.py)
-        for i, text in enumerate(paragraphs):
-            if i % 10 == 0 or i == total - 1:
+        for i, (original_idx, text) in enumerate(blocks):
+            if i % 5 == 0 or i == total - 1:
                 progress_bar.progress((i + 1) / total)
-                status_text.text(f"Обработка абзаца {i + 1} из {total}...")
+                status_text.text(f"Обработка фрагмента {i + 1} из {total}...")
+                
+            # --- ЛОГИКА СДВИГА СТРАНИЦ ---
+            display_idx = original_idx - page_offset
+            
+            # Если страница оказалась <= 0 (это оглавление/обложка) или текста нет - пропускаем
+            if display_idx <= 0 or len(text) < 5:
+                continue
                 
             doc = Doc(text)
             doc.segment(segmenter)
@@ -62,21 +79,21 @@ if uploaded_file is not None:
                 if is_stop_word(cleaned_entity):
                     continue
                     
+                # Сохраняем ВЫЧИСЛЕННЫЙ НОМЕР СТРАНИЦЫ
                 if span.type == 'PER':
-                    raw_persons[cleaned_entity].append(i + 1)
+                    raw_persons[cleaned_entity].append(display_idx)
                 elif span.type == 'LOC':
-                    raw_locations[cleaned_entity].append(i + 1)
+                    raw_locations[cleaned_entity].append(display_idx)
                     
         status_text.text("Склейка падежей и дубликатов...")
         
-        # 3 умная склейка (через nlp_engine.py)
         final_persons = merge_entities_with_indices(raw_persons)
         final_locations = merge_entities_with_indices(raw_locations)
         
         progress_bar.empty()
         status_text.success("Анализ завершен!")
         
-        # 4 формирование таблицы и вывод на экран
+        # Формирование таблицы
         def build_df(entities_dict, entity_type):
             data = []
             for name, indices in entities_dict.items():
@@ -84,7 +101,7 @@ if uploaded_file is not None:
                     "Сущность": name,
                     "Тип": entity_type,
                     "Упоминаний": len(indices),
-                    "Номера абзацев": ", ".join(map(str, indices))
+                    "Номера (страницы/абзацы)": ", ".join(map(str, indices))
                 })
             return data
 
