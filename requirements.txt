@@ -2,3 +2,4 @@ streamlit
 natasha
 pandas
 python-docx
+PyMuPDF

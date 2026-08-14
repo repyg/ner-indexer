@@ -46,13 +46,16 @@ if uploaded_file is not None:
         blocks = read_uploaded_file(uploaded_file)
         st.info(f"Найдено фрагментов текста (страниц/абзацев) для анализа: {len(blocks)}")
         
+        total = len(blocks)
+        if total == 0:
+            st.warning("Файл пуст или не содержит текста для анализа.")
+            st.stop()
+
         raw_persons = defaultdict(list)
         raw_locations = defaultdict(list)
         
         progress_bar = st.progress(0)
         status_text = st.empty()
-        
-        total = len(blocks)
         
         for i, (original_idx, text) in enumerate(blocks):
             if i % 5 == 0 or i == total - 1:
@@ -76,7 +79,7 @@ if uploaded_file is not None:
                     continue
                 
                 cleaned_entity = clean_entity(original_text)
-                if is_stop_word(cleaned_entity):
+                if not cleaned_entity or is_stop_word(cleaned_entity):
                     continue
                     
                 # Сохраняем ВЫЧИСЛЕННЫЙ НОМЕР СТРАНИЦЫ
@@ -109,7 +112,10 @@ if uploaded_file is not None:
         data_loc = build_df(final_locations, "Локация (LOC)")
         
         final_data = data_per + data_loc
-        df = pd.DataFrame(final_data).sort_values(by="Упоминаний", ascending=False).reset_index(drop=True)
+        if final_data:
+            df = pd.DataFrame(final_data).sort_values(by="Упоминаний", ascending=False).reset_index(drop=True)
+        else:
+            df = pd.DataFrame(columns=["Сущность", "Тип", "Упоминаний", "Номера (страницы/абзацы)"])
         
         st.subheader("Результат (Именной указатель)")
         st.dataframe(df, use_container_width=True)
